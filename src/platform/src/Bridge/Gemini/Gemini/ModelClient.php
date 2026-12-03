@@ -158,6 +158,14 @@ final class ModelClient implements ModelClientInterface
             throw new InvalidArgumentException('A batch is answered hours later, so it cannot be streamed.');
         }
 
+        // The batch endpoint ignores "responseJsonSchema" and would answer with unstructured output
+        $responseSchema = $options[PlatformSubscriber::RESPONSE_FORMAT]['json_schema']['schema'] ?? null;
+        if (\is_array($responseSchema)) {
+            $options['responseMimeType'] = 'application/json';
+            $options['responseSchema'] = SchemaNormalizer::normalize($responseSchema);
+            unset($options[PlatformSubscriber::RESPONSE_FORMAT]);
+        }
+
         $requests = [];
 
         foreach ($payload as $key => $input) {

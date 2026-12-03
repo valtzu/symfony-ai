@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\AI\Platform\Bridge\Gemini\Gemini;
 use Symfony\AI\Platform\Bridge\Gemini\Gemini\ModelClient;
 use Symfony\AI\Platform\Exception\InvalidArgumentException;
+use Symfony\AI\Platform\StructuredOutput\PlatformSubscriber;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 
@@ -167,6 +168,42 @@ final class ModelClientTest extends TestCase
         ], ['batch' => true, 'maxOutputTokens' => 50]);
 
         $this->assertSame('batches/123', $result->getData()['name']);
+    }
+
+    public function testItSendsTheResponseFormatOfABatchAsAResponseSchema()
+    {
+        $httpClient = new MockHttpClient(function (string $method, string $url, array $options): JsonMockResponse {
+            $generationConfig = json_decode($options['body'], true)['batch']['inputConfig']['requests']['requests'][0]['request']['generationConfig'];
+
+            $this->assertSame('application/json', $generationConfig['responseMimeType']);
+            $this->assertSame([
+                'type' => 'object',
+                'properties' => [
+                    'city' => ['type' => 'string'],
+                    'mood' => ['type' => 'string', 'enum' => ['sunny', 'rainy'], 'nullable' => true],
+                ],
+                'required' => ['city', 'mood'],
+            ], $generationConfig['responseSchema']);
+            $this->assertArrayNotHasKey('responseJsonSchema', $generationConfig);
+            $this->assertArrayNotHasKey(PlatformSubscriber::RESPONSE_FORMAT, $generationConfig);
+
+            return new JsonMockResponse(['name' => 'batches/123']);
+        });
+
+        (new ModelClient($httpClient, 'test-api-key'))->request(new Gemini('gemini-2.5-flash'), [
+            'first' => ['contents' => [['parts' => [['text' => 'Paris?']]]]],
+        ], [
+            'batch' => true,
+            PlatformSubscriber::RESPONSE_FORMAT => ['json_schema' => ['schema' => [
+                'type' => 'object',
+                'properties' => [
+                    'city' => ['type' => 'string'],
+                    'mood' => ['type' => ['string', 'null'], 'enum' => ['sunny', 'rainy', null]],
+                ],
+                'required' => ['city', 'mood'],
+                'additionalProperties' => false,
+            ]]],
+        ]);
     }
 
     public function testItRefusesToStreamABatch()

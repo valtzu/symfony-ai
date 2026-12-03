@@ -19,6 +19,7 @@ use Symfony\AI\Platform\Exception\RuntimeException;
 use Symfony\AI\Platform\Job\JobHandle;
 use Symfony\AI\Platform\Job\JobStateCase;
 use Symfony\AI\Platform\Result\BatchItemCase;
+use Symfony\AI\Platform\TokenUsage\TokenUsage;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -140,6 +141,32 @@ final class JobClientTest extends TestCase
         $this->assertSame('Bad request.', $items[1]->getError());
         $this->assertSame('2', $items[2]->getId());
         $this->assertSame('Rome', $items[2]->getResult()->getContent());
+    }
+
+    public function testItReportsTheTokenUsageOfEachItem()
+    {
+        $httpClient = new MockHttpClient(new JsonMockResponse([
+            'metadata' => ['state' => 'BATCH_STATE_SUCCEEDED'],
+            'response' => ['inlinedResponses' => ['inlinedResponses' => [
+                ['metadata' => ['key' => 'capital-fr'], 'response' => [
+                    'candidates' => [['content' => ['parts' => [['text' => 'Paris']]], 'finishReason' => 'STOP']],
+                    'usageMetadata' => ['promptTokenCount' => 12, 'candidatesTokenCount' => 3, 'thoughtsTokenCount' => 40, 'totalTokenCount' => 55],
+                    'modelVersion' => 'gemini-2.5-flash',
+                ]],
+                ['metadata' => ['key' => 'capital-de'], 'response' => ['candidates' => [['content' => ['parts' => [['text' => 'Berlin']]]]]]],
+            ]]],
+        ]));
+
+        $items = iterator_to_array((new JobClient($httpClient, 'key'))->getResult(self::handle())->getContent(), false);
+
+        $tokenUsage = $items[0]->getResult()->getMetadata()->get('token_usage');
+        $this->assertInstanceOf(TokenUsage::class, $tokenUsage);
+        $this->assertSame(12, $tokenUsage->getPromptTokens());
+        $this->assertSame(3, $tokenUsage->getCompletionTokens());
+        $this->assertSame(40, $tokenUsage->getThinkingTokens());
+        $this->assertSame(55, $tokenUsage->getTotalTokens());
+        $this->assertSame('gemini-2.5-flash', $tokenUsage->getModel());
+        $this->assertNull($items[1]->getResult()->getMetadata()->get('token_usage'));
     }
 
     public function testItReadsAResponsesFile()

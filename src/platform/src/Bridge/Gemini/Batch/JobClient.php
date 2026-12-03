@@ -12,6 +12,7 @@
 namespace Symfony\AI\Platform\Bridge\Gemini\Batch;
 
 use Symfony\AI\Platform\Bridge\Gemini\Gemini\ResultConverter as GeminiResultConverter;
+use Symfony\AI\Platform\Bridge\Gemini\Gemini\TokenUsageExtractor;
 use Symfony\AI\Platform\Exception\ExceptionInterface;
 use Symfony\AI\Platform\Exception\JobFailedException;
 use Symfony\AI\Platform\Exception\RuntimeException;
@@ -187,10 +188,16 @@ final class JobClient implements JobClientInterface
         }
 
         try {
-            return BatchItem::succeeded($key, $this->itemConverter->convertData($response));
+            $result = $this->itemConverter->convertData($response);
         } catch (ExceptionInterface $exception) {
             return BatchItem::errored($key, $exception->getMessage());
         }
+
+        if (\is_array($response['usageMetadata'] ?? null)) {
+            $result->getMetadata()->add('token_usage', (new TokenUsageExtractor())->fromUsageMetadata($response['usageMetadata'], $response['modelVersion'] ?? null));
+        }
+
+        return BatchItem::succeeded($key, $result);
     }
 
     /**
